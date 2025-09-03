@@ -1,0 +1,170 @@
+
+import requests
+from bs4 import BeautifulSoup
+from fuzzywuzzy import fuzz
+import json
+import re
+
+
+# Bilgi tabanını dosyadan yükler veya yeni bir dosya oluşturur
+def bilgi_tabanini_yukle():
+    try:
+        with open('bilgi_tabani.json', 'r', encoding='utf-8') as dosya:
+            return json.load(dosya)
+    except FileNotFoundError:
+        return {
+            "merhaba": "Sana da merhaba!",
+            "nasılsın": "Teşekkür ederim, iyiyim.",
+            "kimsin": "Ben bir yapay zeka asistanıyım, adım ChatAMU.",
+            "adın ne": "Benim adım ChatAMU.",
+        }
+
+
+# Yeni bilgiyi dosyaya kaydeder
+def bilgi_tabanini_kaydet(bilgi_tabani):
+    with open('bilgi_tabani.json', 'w', encoding='utf-8') as dosya:
+        json.dump(bilgi_tabani, dosya, ensure_ascii=False, indent=4)
+
+
+# Wikipedia'da arama yapar ve ilk paragrafı döner
+def wikipedia_arama(sorgu):
+    try:
+        url = f"https://tr.wikipedia.org/wiki/{sorgu.replace(' ', '_')}"
+        response = requests.get(url, headers={'User-Agent': 'Mozilla/5.0'}, timeout=10)
+
+        if response.status_code == 200:
+            soup = BeautifulSoup(response.text, 'html.parser')
+            paragraf = soup.find('p')
+            if paragraf and len(paragraf.text) > 50:
+                # Referansları kaldır
+                temiz_metni = re.sub(r'\[\d+\]', '', paragraf.text)
+                return temiz_metni.strip()
+            else:
+                return "bulunamadı"
+        else:
+            return "bulunamadı"
+    except requests.exceptions.RequestException:
+        return "bulunamadı"
+
+
+# DuckDuckGo HTML'de sorgu arar ve açıklama döner
+def duckduckgo_html_arama(sorgu):
+    try:
+        url = f"https://duckduckgo.com/html/?q={sorgu.replace(' ', '+')}"
+        response = requests.get(url, headers={'User-Agent': 'Mozilla/5.0'}, timeout=10)
+
+        if response.status_code == 200:
+            soup = BeautifulSoup(response.text, 'html.parser')
+            result = soup.find('div', {'class': 'result'})
+            if result:
+                # Açıklama/snippet kısmını bulmaya çalış
+                snippet = result.find('a', {'class': 'result__snippet'})
+                if snippet:
+                    return f"DuckDuckGo'dan bulduğum bilgi: {snippet.text.strip()}"
+                else:
+                    # Alternatif olarak result içindeki paragrafları alabiliriz
+                    paragraphs = result.find_all('p')
+                    if paragraphs:
+                        return f"DuckDuckGo'dan bulduğum bilgi: {paragraphs[0].text.strip()}"
+            return "bulunamadı"
+        else:
+            return "bulunamadı"
+    except requests.exceptions.RequestException:
+        return "bulunamadı"
+
+
+# Kullanıcıdan alınan soruya en iyi yanıtı arar
+def cevapla(soru):
+    bilgi_tabani = bilgi_tabanini_yukle()
+
+    en_iyi_eslesme_puani = 0
+    en_iyi_eslesen_soru = None
+
+    # Bilgi tabanında benzer soruları kontrol et
+    for bilinen_soru in bilgi_tabani.keys():
+        benzerlik_puani = fuzz.partial_ratio(soru.lower(), bilinen_soru.lower())
+        if benzerlik_puani > 80:
+            en_iyi_eslesme_puani = benzerlik_puani
+            en_iyi_eslesen_soru = bilinen_soru
+
+    if en_iyi_eslesme_puani > 80:
+        return f"Bilgi tabanım: {bilgi_tabani[en_iyi_eslesen_soru]}"
+    else:
+        print("Bilgi tabanında bulamadım, Wikipedia'dan arıyorum...")
+        wikipedia_sonucu = wikipedia_arama(soru)
+
+        if wikipedia_sonucu != "bulunamadı":
+            return f"Wikipedia'dan bulduğum bilgi:\n{wikipedia_sonucu}"
+        else:
+            print("Wikipedia'da da bulamadım, DuckDuckGo HTML'den arıyorum...")
+            ddg_sonucu = duckduckgo_html_arama(soru)
+
+            if ddg_sonucu != "bulunamadı":
+                return ddg_sonucu
+            else:
+                print("DuckDuckGo HTML'de bulamadım, DuckDuckGo API'den arıyorum...")
+                ddg_api_sonucu = duckduckgo_api_arama(soru)
+                if ddg_api_sonucu != "bulunamadı":
+                    return ddg_api_sonucu
+                else:
+                    return "bulunamadı"
+
+
+# DuckDuckGo API (ücretsiz) ile sorgu arar ve sonuç döner
+def duckduckgo_api_arama(sorgu):
+    try:
+        url = f"https://api.duckduckgo.com/?q={sorgu.replace(' ', '+')}&format=json"
+        response = requests.get(url, timeout=10)
+
+        if response.status_code == 200:
+            data = response.json()
+            # Önerilen tanımlamalar varsa döndür
+            if 'RelatedTopics' in data and len(data['RelatedTopics']) > 0:
+                return f"DuckDuckGo API'den bulduğum bilgi: {data['RelatedTopics'][0]['Text']}"
+            else:
+                return "bulunamadı"
+        else:
+            return "bulunamadı"
+    except requests.exceptions.RequestException:
+        return "bulunamadı"
+
+
+if __name__ == "__main__":
+    print("Merhaba, ben chatAMU. Bir şeyler sormak istersen, bana yazabilirsin (Çıkış için 'çık').")
+    while True:
+        kullanici_sorusu = input("Ne bilmek istersin? ")
+        if kullanici_sorusu.lower() == "çık":
+            print("Görüşmek üzere!")
+            break
+
+        cevap = cevapla(kullanici_sorusu)
+
+        if cevap != "bulunamadı":
+            print("\n" + cevap + "\n" + "-" * 40)
+        else:
+            print("\nÜzgünüm, bu konuda bir bilgi bulamadım. Eğer sen biliyorsan cevap neydi?")
+            yeni_cevap = input("Cevap: ")
+
+            # Doğrulama mantığı: Soru ve cevabı birlikte arıyoruz.
+            kontrol_sorgusu = f"{kullanici_sorusu} {yeni_cevap}"
+
+            # Kontrolü önce Wikipedia'dan yapıyoruz.
+            kontrol_sonucu = wikipedia_arama(kontrol_sorgusu)
+
+            if kontrol_sonucu != "bulunamadı":
+                print("Cevabın güvenilir görünüyor! Öğreniyorum...")
+                bilgi_tabani = bilgi_tabanini_yukle()
+                bilgi_tabani[kullanici_sorusu.lower()] = yeni_cevap
+                bilgi_tabani_kaydet(bilgi_tabani)
+                print("Teşekkürler, yeni bilgiyi öğrendim!\n" + "-" * 40)
+            else:
+                print("Üzgünüm, verdiğin cevabı doğrulayamadım. Bu bilgiyi ekleyemiyorum.\n" + "-" * 40)
+
+
+
+
+
+
+
+
+       
